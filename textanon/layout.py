@@ -30,7 +30,14 @@ def ocr_engine():
     with _ocr_lock:
         if _ocr is None:
             from rapidocr import RapidOCR
-            _ocr = RapidOCR(params={"Global.log_level": "error"})
+            params = {"Global.log_level": "error"}
+            # CPU threads per OCR. By default each one takes every core, so a batch of N files in
+            # parallel runs N x cores threads; set this to about cores / N (deploy/batch.sh does)
+            threads = int(__import__("os").environ.get("TEXTANON_OCR_THREADS", "0") or 0)
+            if threads > 0:
+                params["EngineConfig.onnxruntime.intra_op_num_threads"] = threads
+                params["EngineConfig.onnxruntime.inter_op_num_threads"] = 1
+            _ocr = RapidOCR(params=params)
         return _ocr
 
 

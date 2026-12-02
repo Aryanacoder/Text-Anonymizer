@@ -8,6 +8,10 @@
   textanon serve [--host 127.0.0.1] [--port 8092]          review app + HTTP API
   textanon mcp                                             MCP server (stdio) for AI agents
   textanon check                                           which model is configured; one test call
+  textanon review-set NAME (FILES... | --from-manifest M) [--sample 250] [--owner @admins]
+        A checking round: files go into the review app (as the server's jobs) so people can
+        look at each one next to its original and give a verdict (ok / missed / over).
+        --sample picks N spread over the sub-folders and file types.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import os
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 
@@ -35,6 +40,65 @@ def _unique(folder: Path, stem: str, formats: tuple, taken: set) -> str:
         s = f"{stem} ({n})"
     taken.add(s.lower())
     return s
+
+
+def _isolated(work, src: Path, formats: tuple, use_llm: bool) -> dict:
+    """One file in a process of its own: if a reader crashes on it, only this file fails."""
+    with ProcessPoolExecutor(1) as one:
+        return one.submit(work, str(src), src.name, formats, use_llm).result()
+
+
+def _pool_loop(todo: list, n: int, formats: tuple, use_llm: bool, record, work=_work) -> None:
+    """Files in parallel. When a worker process dies (a PDF / Office reader crashing on one bad
+    file, or the out-of-memory killer), every file in flight fails with BrokenProcessPool and
+    the pool is unusable. Then: run each of those files again on its own, so only the culprit
+    is recorded as an error, and carry on with a new pool."""
+    it = iter(todo)
+    ex = ProcessPoolExecutor(n)
+    running: dict = {}
+    try:
+        while True:
+            suspects = []
+            while len(running) < n * 2:
+                nxt = next(it, None)
+                if nxt is None:
+                    break
+                try:
+                    running[ex.submit(work, str(nxt[0]), nxt[0].name, formats, use_llm)] = nxt
+                except BrokenProcessPool:
+                    suspects.append(nxt)
+                    break
+            if not running and not suspects:
+                break
+            if running:
+                fin, _ = wait(running, return_when=FIRST_COMPLETED)
+                for f in fin:
+                    src, folder = running.pop(f)
+                    try:
+                        record(src, folder, f.result())
+                    except BrokenProcessPool:
+                        suspects.append((src, folder))
+                    except Exception as e:  # one bad file never stops a batch
+                        record(src, folder, None, f"{type(e).__name__}: {e}")
+            if suspects:
+                wait(running, timeout=60)                   # the pool is gone: settle the rest
+                for f, (src, folder) in running.items():
+                    if f.done() and not f.cancelled() and f.exception() is None:
+                        record(src, folder, f.result())     # finished just before the crash
+                    else:
+                        suspects.append((src, folder))
+                running.clear()
+                ex.shutdown(wait=False, cancel_futures=True)
+                for src, folder in suspects:
+                    try:
+                        record(src, folder, _isolated(work, src, formats, use_llm))
+                    except BrokenProcessPool:
+                        record(src, folder, None, "crashed the reader (worker process died)")
+                    except Exception as e:
+                        record(src, folder, None, f"{type(e).__name__}: {e}")
+                ex = ProcessPoolExecutor(n)
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
 
 
 def cmd_mask(a) -> int:
@@ -109,27 +173,60 @@ def cmd_mask(a) -> int:
             except Exception as e:  # one bad file never stops a batch
                 record(src, folder, None, f"{type(e).__name__}: {e}")
     else:
-        with ProcessPoolExecutor(a.jobs) as ex:
-            it = iter(todo)
-            running = {}
-            while True:
-                while len(running) < a.jobs * 2:
-                    nxt = next(it, None)
-                    if nxt is None:
-                        break
-                    running[ex.submit(_work, str(nxt[0]), nxt[0].name, formats, not a.no_llm)] = nxt
-                if not running:
-                    break
-                fin, _ = wait(running, return_when=FIRST_COMPLETED)
-                for f in fin:
-                    src, folder = running.pop(f)
-                    try:
-                        record(src, folder, f.result())
-                    except Exception as e:
-                        record(src, folder, None, f"{type(e).__name__}: {e}")
+        _pool_loop(todo, a.jobs, formats, not a.no_llm, record)
     log.close()
     print(f"\ndone: {n_ok} masked, {n_err} failed, {skipped} not supported -> {out}", file=sys.stderr)
     return 0 if not n_err else 2
+
+
+def _spread(files: list[str], n: int, seed: int) -> list[str]:
+    """n of the files, spread over sub-folder x file type in proportion (each group at least
+    one while there is room), at random within a group."""
+    import random
+    from collections import defaultdict
+    rng = random.Random(seed)
+    root = os.path.commonpath(files) if len(files) > 1 else os.path.dirname(files[0])
+    groups: dict[tuple, list[str]] = defaultdict(list)
+    for f in files:
+        rel = Path(os.path.relpath(f, root))
+        groups[(rel.parts[0] if len(rel.parts) > 1 else "", rel.suffix.lower())].append(f)
+    for g in groups.values():
+        rng.shuffle(g)
+    quota = {k: max(1, int(n * len(g) / len(files))) for k, g in groups.items()}
+    while sum(quota.values()) > n:                 # many small groups: drop from the smallest
+        k = min((k for k in quota if quota[k] > 0), key=lambda k: (len(groups[k]), rng.random()))
+        quota[k] -= 1
+    picked = [f for k, g in groups.items() for f in g[:quota[k]]]
+    rest = [f for k, g in groups.items() for f in g[quota[k]:]]
+    rng.shuffle(rest)
+    return sorted(picked + rest[:n - len(picked)])
+
+
+def cmd_review_set(a) -> int:
+    from . import doc, jobs
+    files: list[str] = []
+    if a.from_manifest:
+        for line in Path(a.from_manifest).read_text("utf-8").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if rec.get("status") == "done":
+                files.append(rec["src"])
+    for raw in a.paths:
+        src = Path(raw)
+        files += [str(f) for f in sorted(src.rglob("*")) if f.is_file()] if src.is_dir() else [str(src)]
+    files = sorted({f for f in files if Path(f).suffix.lower() in doc.SUPPORTED and Path(f).is_file()})
+    if not files:
+        print("no files", file=sys.stderr)
+        return 1
+    if a.sample and len(files) > a.sample:
+        files = _spread(files, a.sample, a.seed)
+    for f in files:
+        jobs.create(Path(f).name, Path(f).read_bytes(), "", a.owner, a.name, start=False)
+    print(f"{len(files)} files queued as review set \"{a.name}\" (owner {a.owner or 'anyone'}) in {jobs.ROOT}; "
+          "the running server picks them up", file=sys.stderr)
+    return 0
 
 
 def cmd_text(a) -> int:
@@ -191,6 +288,14 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_serve)
     sub.add_parser("mcp", help="MCP server on stdio").set_defaults(fn=cmd_mcp)
     sub.add_parser("check", help="test the configured model").set_defaults(fn=cmd_check)
+    r = sub.add_parser("review-set", help="put files into the review app as a checking round")
+    r.add_argument("name")
+    r.add_argument("paths", nargs="*")
+    r.add_argument("--from-manifest", help="the files a batch masked (its manifest)")
+    r.add_argument("--sample", type=int, default=0, help="only N files, spread over folders and types")
+    r.add_argument("--seed", type=int, default=1)
+    r.add_argument("--owner", default="@admins", help="who sees them: @admins (default) or u<account id>")
+    r.set_defaults(fn=cmd_review_set)
     a = ap.parse_args(argv)
     return a.fn(a)
 

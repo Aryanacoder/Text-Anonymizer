@@ -10,8 +10,11 @@ API docs:              /api/docs  (OpenAPI: /api/openapi.json)
 Look: TEXTANON_BRAND_DIR=/path/to/brand  (brand.json, logo, brand.css -- see docs/BRANDING.md)
 What to find: TEXTANON_PROFILE=general | maritime | your.module  (see textanon/profiles.py)
 
-Set TEXTANON_API_TOKEN to require "Authorization: Bearer <token>" on the API endpoints that
-agents use (the review app itself is meant to sit behind your own sign-in / reverse proxy).
+Who may use it:
+  TEXTANON_AUTH=accounts   people sign up once (name, e-mail, password) and sign in; each
+                           sees only their own files (see textanon/accounts.py). Without it,
+                           the app trusts whatever sits in front of it (your proxy / VPN).
+  TEXTANON_API_TOKEN       "Authorization: Bearer <token>" for the endpoints agents use.
 """
 
 from __future__ import annotations
@@ -26,8 +29,9 @@ from urllib.parse import quote
 from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-from . import __version__, doc, jobs, llm, pipeline, profiles
+from . import __version__, accounts, doc, jobs, llm, pipeline, profiles
 
 MAX_MB = int(os.environ.get("TEXTANON_MAX_MB", "200"))
 TOKEN = os.environ.get("TEXTANON_API_TOKEN", "")
@@ -43,14 +47,130 @@ app = FastAPI(title="Text Anonymizer", version=__version__,
               docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 
 
-def _token(authorization: str = Header("")) -> None:
+def _token(request: Request, authorization: str = Header("")) -> None:
+    if accounts.ENABLED and getattr(request.state, "user", None):
+        return                                       # signed in: the app's own calls
     if TOKEN and not secrets.compare_digest(authorization, f"Bearer {TOKEN}"):
         raise HTTPException(401, "token required")
+
+
+# ------------------------------------------------------------------ sign-in
+_OPEN = ("/api/health", "/api/brand", "/api/formats", "/api/auth/", "/api/docs", "/api/openapi.json")
+_SAFE = ("GET", "HEAD", "OPTIONS")
+
+
+def _https(request: Request) -> bool:
+    return request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+
+
+def _set_session(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(accounts.COOKIE, token, max_age=accounts.SESSION_DAYS * 86400, httponly=True,
+                        samesite="lax", secure=_https(request), path="/")
+    response.delete_cookie(accounts.NO_AUTO, path="/")
+
+
+async def _resolve(request: Request) -> tuple[dict | None, str]:
+    """(user, new session token): our own session, else a provider's (signed in there already)."""
+    user = accounts.user_for(request.cookies.get(accounts.COOKIE, ""))
+    if user or request.cookies.get(accounts.NO_AUTO):
+        return user, ""
+    user = await run_in_threadpool(accounts.from_providers, request)
+    return user, accounts.start_session(user) if user else ""
+
+
+@app.middleware("http")
+async def auth_guard(request: Request, call_next):
+    request.state.user = None
+    path = request.url.path
+    if not accounts.ENABLED or not path.startswith("/api/") or path.startswith(_OPEN):
+        return await call_next(request)
+    if TOKEN and path.startswith("/api/anonymize") and \
+            secrets.compare_digest(request.headers.get("authorization", ""), f"Bearer {TOKEN}"):
+        return await call_next(request)              # an agent with the API token
+    user, new = await _resolve(request)
+    if not user:
+        return JSONResponse({"detail": "not_signed_in"}, status_code=401)
+    # the cookie goes with any request to this site; a state change must also carry this
+    # header, which another site's form or <img> cannot set
+    if request.method not in _SAFE and request.headers.get("x-requested-with") != "textanon":
+        return JSONResponse({"detail": "csrf"}, status_code=403)
+    request.state.user = user
+    response = await call_next(request)
+    if new:
+        _set_session(response, request, new)
+    return response
+
+
+def _csrf(request: Request) -> None:
+    if request.headers.get("x-requested-with") != "textanon":
+        raise HTTPException(403, "csrf")
+
+
+@app.exception_handler(accounts.AuthError)
+def _auth_error(_, e: accounts.AuthError):
+    return JSONResponse({"detail": e.code}, status_code=e.status)
+
+
+@app.get("/api/auth/config", include_in_schema=False)
+def auth_config():
+    return accounts.config()
+
+
+@app.get("/api/auth/me", include_in_schema=False)
+async def auth_me(request: Request):
+    if not accounts.ENABLED:
+        return {"enabled": False, "user": None}
+    user, new = await _resolve(request)
+    if not user:
+        raise HTTPException(401, "not_signed_in")
+    response = JSONResponse({"enabled": True, "user": user})
+    if new:
+        _set_session(response, request, new)
+    return response
+
+
+@app.post("/api/auth/signup", include_in_schema=False)
+def auth_signup(request: Request, name: str = Body(""), email: str = Body(""), password: str = Body("")):
+    _csrf(request)
+    user = accounts.signup(name, email, password)
+    response = JSONResponse({"enabled": True, "user": user})
+    _set_session(response, request, accounts.start_session(user))
+    return response
+
+
+@app.post("/api/auth/login", include_in_schema=False)
+def auth_login(request: Request, email: str = Body(""), password: str = Body(""), provider: str = Body("")):
+    _csrf(request)
+    user = accounts.provider_login(provider, email, password) if provider else accounts.login(email, password)
+    response = JSONResponse({"enabled": True, "user": user})
+    _set_session(response, request, accounts.start_session(user))
+    return response
+
+
+@app.post("/api/auth/logout", include_in_schema=False)
+def auth_logout(request: Request):
+    _csrf(request)
+    accounts.end_session(request.cookies.get(accounts.COOKIE, ""))
+    response = JSONResponse({"ok": True})
+    response.delete_cookie(accounts.COOKIE, path="/")
+    # still signed in to a provider in this browser: don't sign straight back in through it
+    response.set_cookie(accounts.NO_AUTO, "1", httponly=True, samesite="lax", secure=_https(request), path="/")
+    return response
+
+
+def _owned(job_id: str, request: Request) -> Path:
+    """The job, if this user may see it (404 otherwise: whether it exists is not told)."""
+    p = _job(job_id)
+    if not accounts.can_see(jobs.read(p, "job.json", {}).get("owner", ""), getattr(request.state, "user", None)):
+        raise HTTPException(404, "job not found")
+    return p
 
 
 @app.on_event("startup")
 def _startup() -> None:
     jobs.cleanup()
+    jobs.requeue()
+    jobs.start_workers()
 
 
 def _job(job_id: str) -> Path:
@@ -163,30 +283,32 @@ def anonymize_text(text: str = Body(..., embed=True), use_llm: bool = Body(True,
 @app.post("/api/jobs")
 async def upload(request: Request, file: UploadFile = File(...)):
     name, data = await _read_upload(file)
-    user = request.headers.get(os.environ.get("TEXTANON_USER_HEADER", "x-forwarded-user"), "")
-    return {"id": jobs.create(name, data, user)}
+    me = request.state.user
+    user = me["name"] if me else request.headers.get(os.environ.get("TEXTANON_USER_HEADER", "x-forwarded-user"), "")
+    return {"id": jobs.create(name, data, user, accounts.owner_key(me))}
 
 
 @app.get("/api/jobs")
-def list_jobs():
-    return jobs.list_jobs()
+def list_jobs(request: Request):
+    me = request.state.user
+    return jobs.list_jobs(visible=lambda j: accounts.can_see(j.get("owner", ""), me))
 
 
 @app.get("/api/jobs/{job_id}")
-def get_job(job_id: str):
+def get_job(job_id: str, _p: Path = Depends(_owned)):
     _job(job_id)
     return jobs.state(job_id)
 
 
 @app.delete("/api/jobs/{job_id}")
-def delete_job(job_id: str):
+def delete_job(job_id: str, _p: Path = Depends(_owned)):
     _job(job_id)
     jobs.delete(job_id)
     return {"ok": True}
 
 
 @app.get("/api/jobs/{job_id}/img/{kind}/{n}.png")
-def page_image(job_id: str, kind: str, n: int):
+def page_image(job_id: str, kind: str, n: int, _p: Path = Depends(_owned)):
     p = _job(job_id)
     if kind not in ("o", "m") or n < 1:
         raise HTTPException(404)
@@ -203,20 +325,20 @@ def _ready(job_id: str) -> None:
 
 
 @app.patch("/api/jobs/{job_id}/entities/{entity_id}")
-def toggle_entity(job_id: str, entity_id: int, enabled: bool = Body(..., embed=True)):
+def toggle_entity(job_id: str, entity_id: int, enabled: bool = Body(..., embed=True), _p: Path = Depends(_owned)):
     _ready(job_id)
     return jobs.set_entity(job_id, entity_id, enabled)
 
 
 @app.patch("/api/jobs/{job_id}/boxes/{box_id}")
-def toggle_box(job_id: str, box_id: int, enabled: bool = Body(..., embed=True)):
+def toggle_box(job_id: str, box_id: int, enabled: bool = Body(..., embed=True), _p: Path = Depends(_owned)):
     _ready(job_id)
     return jobs.set_box(job_id, box_id, enabled)
 
 
 @app.post("/api/jobs/{job_id}/boxes")
 def add_box(job_id: str, page: int = Body(...), rect: list[float] = Body(...),
-            everywhere: bool = Body(True)):
+            everywhere: bool = Body(True), _p: Path = Depends(_owned)):
     _ready(job_id)
     if len(rect) != 4 or rect[2] - rect[0] < 2 or rect[3] - rect[1] < 2:
         raise HTTPException(400, "bad_rect")
@@ -224,7 +346,7 @@ def add_box(job_id: str, page: int = Body(...), rect: list[float] = Body(...),
 
 
 @app.get("/api/jobs/{job_id}/masked.pdf")
-def masked_inline(job_id: str):
+def masked_inline(job_id: str, _p: Path = Depends(_owned)):
     """The masked PDF shown in the browser (for "open in a new window")."""
     p = _job(job_id)
     _ready(job_id)
@@ -233,7 +355,7 @@ def masked_inline(job_id: str):
 
 
 @app.get("/api/jobs/{job_id}/text")
-def text_view(job_id: str):
+def text_view(job_id: str, _p: Path = Depends(_owned)):
     """LLM-ready Markdown of the job as it is now, for the Text tab."""
     _ready(job_id)
     name, md, _ = jobs.outputs(job_id)
@@ -241,7 +363,7 @@ def text_view(job_id: str):
 
 
 @app.get("/api/jobs/{job_id}/download")
-def download(job_id: str, format: str = "pdf"):
+def download(job_id: str, format: str = "pdf", _p: Path = Depends(_owned)):
     p = _job(job_id)
     _ready(job_id)
     if format not in pipeline.FORMATS:
@@ -256,6 +378,58 @@ def download(job_id: str, format: str = "pdf"):
         return JSONResponse(js, headers=_attachment(stem + ".json"))
     return FileResponse(p / "masked.pdf", media_type="application/pdf",
                         headers=_attachment(stem + ".pdf"))
+
+
+# ------------------------------------------------------------------ review sets (checking rounds)
+@app.patch("/api/jobs/{job_id}/review", include_in_schema=False)
+def review(job_id: str, request: Request, verdict: str = Body(""), note: str = Body(""),
+           _p: Path = Depends(_owned)):
+    """A reviewer's verdict on one file: ok / missed / over ("" clears it)."""
+    if verdict and verdict not in jobs.VERDICTS:
+        raise HTTPException(400, "bad_verdict")
+    me = getattr(request.state, "user", None)
+    return jobs.set_review(job_id, verdict, note, me["name"] if me else "")
+
+
+def _set_jobs(request: Request, name: str = "") -> list[dict]:
+    me = getattr(request.state, "user", None)
+    return [j for j in jobs.list_jobs(limit=100_000, visible=lambda j: accounts.can_see(j.get("owner", ""), me))
+            if j.get("set") and (not name or j["set"] == name)]
+
+
+@app.get("/api/sets", include_in_schema=False)
+def review_sets(request: Request):
+    """Each checking round this user can see: how far the files are, and the verdicts so far."""
+    out: dict[str, dict] = {}
+    for j in _set_jobs(request):
+        s = out.setdefault(j["set"], {"name": j["set"], "files": 0, "done": 0, "error": 0,
+                                      "ok": 0, "missed": 0, "over": 0, "unchecked": 0})
+        s["files"] += 1
+        s["done"] += j["status"] == "done"
+        s["error"] += j["status"] == "error"
+        v = (j.get("review") or {}).get("verdict")
+        s[v if v in jobs.VERDICTS else "unchecked"] += 1
+    return sorted(out.values(), key=lambda s: s["name"])
+
+
+@app.get("/api/sets/{name}/results.csv", include_in_schema=False)
+def review_results(name: str, request: Request):
+    """The round's verdicts as a spreadsheet. It has the ORIGINAL file names: keep it inside."""
+    import csv
+    import io
+    rows = sorted(_set_jobs(request, name), key=lambda j: j["name"])
+    if not rows:
+        raise HTTPException(404, "set not found")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["file", "masked name", "pages", "status", "hidden", "still readable", "verdict",
+                "note", "by", "id"])
+    for j in rows:
+        r = j.get("review") or {}
+        w.writerow([j["name"], j.get("masked_name", ""), j.get("pages", ""), j["status"], j.get("hidden", ""),
+                    j.get("leaks", ""), r.get("verdict", ""), r.get("note", ""), r.get("by", ""), j["id"]])
+    return Response("﻿" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"{name}-results.csv"))
 
 
 @app.exception_handler(KeyError)

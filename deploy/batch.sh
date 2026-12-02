@@ -15,6 +15,7 @@ SRC=$1; OUT=$2; NAME=${3:-batch}
 mkdir -p "$APP/batch"
 export TEXTANON_LLM_WORKERS=${TEXTANON_LLM_WORKERS:-3}      # model calls per file
 export TEXTANON_LLM_WINDOW=${TEXTANON_LLM_WINDOW:-3000}     # characters per call
+export TEXTANON_OCR_THREADS=${TEXTANON_OCR_THREADS:-$(( $(nproc) / ${JOBS:-8} > 0 ? $(nproc) / ${JOBS:-8} : 1 ))}   # CPU threads per OCR: cores / files in parallel
 export TEXTANON_LLM_CACHE=${TEXTANON_LLM_CACHE:-$APP/batch/llm-lines.sqlite}
 export PYTHONWARNINGS=ignore
 cd "$APP"

@@ -6,4 +6,4 @@ identifying details in documents, page by page, with a human review.
     pipeline.anonymize_text("Capt. John Smith, tel 03-1234-5678")
 """
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

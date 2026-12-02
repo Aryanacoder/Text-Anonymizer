@@ -185,7 +185,12 @@ def apply(src_pdf: str, out_pdf: str, boxes: list[dict], entities: list[dict]) -
         if b["enabled"] and (b["entity"] is None or b["entity"] in enabled):
             by_page.setdefault(b["page"], []).append(b)
     for page in doc:
-        for a in list(page.annots() or []):          # comments can carry names too
+        # comments can carry names too. Delete from the front: deleting a comment also deletes
+        # its popup, so a list made beforehand would hold annotations that no longer exist.
+        for _ in range(100_000):
+            a = page.first_annot
+            if a is None:
+                break
             page.delete_annot(a)
         for b in by_page.get(page.number, []):
             r = fitz.Rect(b["rect"])

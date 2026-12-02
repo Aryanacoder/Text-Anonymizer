@@ -35,6 +35,22 @@ const T = {
     added: (t, n) => t ? `「${t}」を ${n} か所マスクしました` : `範囲をマスクしました`,
     uploaded: (n) => `${n} 件のファイルを処理しています`, unsupported: (n) => `対応していない形式のため ${n} 件をスキップしました`,
     failed: "処理できませんでした", theme: "表示切替",
+    authIntro: "メールアドレスとパスワードでサインインしてください。初めての方はアカウントを作成できます。",
+    signIn: "サインイン", signUp: "アカウント作成", signOut: "サインアウト", f_name: "お名前", f_email: "メールアドレス",
+    f_password: "パスワード", f_login: "ユーザー名またはメールアドレス", createAccount: "アカウントを作成",
+    pwHint: (n) => `${n}文字以上。メールアドレスの@より前の部分は含めないでください。`,
+    withProvider: (p) => `${p}のアカウントでサインイン`, orProvider: "または",
+    providerNote: (p) => `${p}のユーザー名（またはメールアドレス）とパスワードを入力してください。${p}にサインイン済みのブラウザでは自動でサインインします。`,
+    backToAccount: "← このアプリのアカウントでサインイン", signedInVia: (p) => `${p}でサインイン`,
+    e_bad_credentials: "メールアドレスまたはパスワードが違います。", e_email_taken: "このメールアドレスのアカウントはすでにあります。サインインしてください。",
+    e_weak_password: "パスワードが短すぎるか、メールアドレスを含んでいます。", e_bad_email: "メールアドレスの形式が正しくありません。",
+    e_name_required: "お名前を入力してください。", e_email_domain: "このメールアドレスのドメインでは登録できません。",
+    e_signup_closed: "現在、新しいアカウントは作成できません。", e_locked: "失敗が続いたため、しばらくお待ちください（5分）。",
+    e_provider_down: "接続先のサービスに接続できません。しばらくしてからお試しください。", e_csrf: "ページを再読み込みしてください。",
+    sets: "確認ラウンド", results: "結果をCSVで", all: "すべて", v_unchecked: "未確認", v_ok: "OK", v_missed: "見落としあり", v_over: "消しすぎ",
+    verdictQ: "このファイルの確認結果:", nextUnchecked: "次の未確認 →", notePh: "メモ（例: 2ページ目の担当者名が残っている）",
+    setProgress: (d, n) => `処理済み ${d}/${n}`, checked: (c, n) => `確認済み ${c}/${n}`, allChecked: "すべて確認しました",
+    filesN: (n) => `${n}ファイル`, inSet: (name, i, n) => `${name} · ${i}/${n}`,
   },
   en: {
     tagline: "Open-source document anonymizer", title: "Mask personal details before documents go to an AI, or anywhere else",
@@ -67,6 +83,22 @@ const T = {
     added: (t, n) => t ? `Masked “${t}” in ${n} place${n === 1 ? "" : "s"}` : `Masked the area`,
     uploaded: (n) => `Working on ${n} file(s)`, unsupported: (n) => `Skipped ${n} file(s) of a type not supported yet`,
     failed: "Could not process it", theme: "Theme",
+    authIntro: "Sign in with your e-mail and password. New here? Create an account.",
+    signIn: "Sign in", signUp: "Create account", signOut: "Sign out", f_name: "Name", f_email: "E-mail",
+    f_password: "Password", f_login: "User name or e-mail", createAccount: "Create account",
+    pwHint: (n) => `At least ${n} characters, and not the part of your e-mail before the @.`,
+    withProvider: (p) => `Sign in with ${p}`, orProvider: "or",
+    providerNote: (p) => `Enter your ${p} user name (or e-mail) and password. If this browser is signed in to ${p} already, you are signed in automatically.`,
+    backToAccount: "← Sign in with an account of this app", signedInVia: (p) => `signed in with ${p}`,
+    e_bad_credentials: "Wrong e-mail or password.", e_email_taken: "There is an account with this e-mail already. Sign in instead.",
+    e_weak_password: "The password is too short, or contains your e-mail name.", e_bad_email: "That does not look like an e-mail address.",
+    e_name_required: "Please enter your name.", e_email_domain: "Accounts with this e-mail domain cannot be created here.",
+    e_signup_closed: "New accounts cannot be created at the moment.", e_locked: "Too many tries. Please wait 5 minutes.",
+    e_provider_down: "Could not reach the sign-in service. Try again in a moment.", e_csrf: "Please reload the page.",
+    sets: "Review rounds", results: "Results (CSV)", all: "All", v_unchecked: "Not checked", v_ok: "OK", v_missed: "Missed something", v_over: "Too much hidden",
+    verdictQ: "Your check of this file:", nextUnchecked: "Next unchecked →", notePh: "Note (e.g. the staff name on page 2 is still readable)",
+    setProgress: (d, n) => `processed ${d}/${n}`, checked: (c, n) => `checked ${c}/${n}`, allChecked: "All checked",
+    filesN: (n) => `${n} file${n === 1 ? "" : "s"}`, inSet: (name, i, n) => `${name} · ${i}/${n}`,
   },
 };
 const BASE_ORDER = ["person", "name", "company", "shipyard", "ship", "address", "phone", "email", "age", "id"];
@@ -86,8 +118,14 @@ const t = (k, ...a) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 async function api(path, opts = {}) {
-  const r = await fetch("api/" + path, { headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {}, ...opts });
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  const headers = { "X-Requested-With": "textanon" };
+  if (opts.body && !(opts.body instanceof FormData)) headers["Content-Type"] = "application/json";
+  const r = await fetch("api/" + path, { ...opts, headers });
+  if (!r.ok) {
+    const detail = (await r.json().catch(() => ({}))).detail || r.status;
+    if (r.status === 401 && detail === "not_signed_in" && !path.startsWith("auth/")) showAuth();
+    const err = new Error(detail); err.code = detail; throw err;
+  }
   return r.json();
 }
 function toast(msg) {
@@ -103,7 +141,8 @@ function applyLang() {
   $("#formats").textContent = fmt.extensions.join(" ") + (fmt.max_mb ? ` · ≤ ${fmt.max_mb} MB` : "");
   $("#theme").title = t("theme");
   renderHides(); renderFoot();
-  route();
+  if (!$("#auth").hidden) renderAuth();
+  else route();
 }
 
 // ---------------------------------------------------------------- brand (name, logo, texts) + profile
@@ -195,23 +234,162 @@ drop.ondrop = async (e) => {
   else upload(e.dataTransfer.files);
 };
 
+function only(id) {
+  for (const m of ["#home", "#job", "#set", "#auth"]) $(m).hidden = m !== id;
+}
 async function showHome() {
-  $("#home").hidden = false; $("#job").hidden = true; cur = null;
+  if (needAuth()) return;
+  only("#home"); cur = null;
   clearTimeout(poll);
-  let jobs = [];
-  try { jobs = await api("jobs"); } catch (e) {}
+  let jobs = [], sets = [];
+  try { [jobs, sets] = await Promise.all([api("jobs"), api("sets").catch(() => [])]); } catch (e) {}
+  if ($("#home").hidden) return;                      // left the page meanwhile
+  $("#sets").hidden = !sets.length;
+  $("#setlist").innerHTML = sets.map((st) => {
+    const checked = st.files - st.unchecked;
+    return `<a class="jobrow setrow" href="#/s/${encodeURIComponent(st.name)}">
+      <span class="n"><b>${esc(st.name)}</b> <span class="muted small">${t("filesN", st.files)}</span></span>
+      <span class="muted small">${t("setProgress", st.done, st.files)}</span>
+      <span class="meter"><span class="bar"><span style="width:${st.files ? (100 * checked) / st.files : 0}%"></span></span></span>
+      <span class="muted small">${t("checked", checked, st.files)}</span>
+      ${st.missed ? `<span class="vd missed">${t("v_missed")} ${st.missed}</span>` : ""}
+      ${st.over ? `<span class="vd over">${t("v_over")} ${st.over}</span>` : ""}
+    </a>`;
+  }).join("");
+  jobs = jobs.filter((j) => !j.set).slice(0, 50);
   $("#jobs").innerHTML = jobs.length ? jobs.map((j) => `
     <a class="jobrow" href="#/j/${j.id}">
       <span class="n" title="${esc(j.name)}">${esc(j.name)}</span>
       <span class="muted small">${j.pages ? t("pages", j.pages) : ""}</span>
       <span class="st ${j.status}">${t(j.status)}${j.status === "running" ? ` ${j.progress}%` : ""}</span>
     </a>`).join("") : `<p class="muted">${t("none")}</p>`;
-  if (jobs.some((j) => j.status === "running" || j.status === "queued")) poll = setTimeout(() => !cur && showHome(), 2000);
+  if (jobs.some((j) => j.status === "running" || j.status === "queued") || sets.some((x) => x.done + x.error < x.files))
+    poll = setTimeout(() => !cur && !$("#home").hidden && showHome(), 3000);
 }
+
+// ---------------------------------------------------------------- review rounds
+let setFilter = "", setJobs = [];
+const vlabel = (j) => { const v = (j.review || {}).verdict; return `<span class="vd ${v || ""}">${t("v_" + (v || "unchecked"))}</span>`; };
+async function showSet(name) {
+  if (needAuth()) return;
+  only("#set"); cur = null; clearTimeout(poll);
+  let all = [];
+  try { all = await api("jobs"); } catch (e) {}
+  setJobs = all.filter((j) => j.set === name).sort((a, b) => a.name.localeCompare(b.name));
+  $("#setname").textContent = name;
+  $("#setcsv").href = `api/sets/${encodeURIComponent(name)}/results.csv`;
+  const c = { ok: 0, missed: 0, over: 0, unchecked: 0 };
+  for (const j of setJobs) c[(j.review || {}).verdict || "unchecked"]++;
+  const done = setJobs.filter((j) => j.status === "done").length;
+  $("#setstats").innerHTML = [["filesN", setJobs.length, ""], ["v_unchecked", c.unchecked, ""], ["v_ok", c.ok, "ok"], ["v_missed", c.missed, "missed"], ["v_over", c.over, "over"]]
+    .map(([k, n, cls], i) => `<div class="stat"><b class="${cls}">${i ? n : setJobs.length}</b><span>${i ? t(k) : t("setProgress", done, setJobs.length)}</span></div>`).join("");
+  document.querySelectorAll("#setfilter [data-f]").forEach((b) => b.classList.toggle("on", b.dataset.f === setFilter));
+  const shown = setJobs.filter((j) => !setFilter || ((j.review || {}).verdict || "unchecked") === setFilter);
+  $("#setjobs").innerHTML = shown.map((j) => `
+    <a class="jobrow" href="#/j/${j.id}">
+      <span class="n" title="${esc(j.name)}">${esc(j.name)}</span>
+      <span class="muted small">${j.pages ? t("pages", j.pages) : ""}</span>
+      <span class="st ${j.status}">${t(j.status)}${j.status === "running" ? ` ${j.progress}%` : ""}</span>
+      ${vlabel(j)}
+    </a>`).join("") || `<p class="muted">${t("none")}</p>`;
+  if (done + setJobs.filter((j) => j.status === "error").length < setJobs.length)
+    poll = setTimeout(() => !$("#set").hidden && showSet(name), 4000);
+}
+document.querySelectorAll("#setfilter [data-f]").forEach((b) => (b.onclick = () => { setFilter = b.dataset.f; showSet($("#setname").textContent); }));
+
+async function renderVerdict(j) {
+  $("#verdict").hidden = !j.set || j.status !== "done";
+  if ($("#verdict").hidden) return;
+  if (!setJobs.length || setJobs[0].set !== j.set) { try { setJobs = (await api("jobs")).filter((x) => x.set === j.set).sort((a, b) => a.name.localeCompare(b.name)); } catch (e) {} }
+  const v = (j.review || {}).verdict || "";
+  document.querySelectorAll("[data-v]").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  if (document.activeElement !== $("#vnote")) $("#vnote").value = (j.review || {}).note || "";
+  $("#vnote").placeholder = t("notePh");
+  const i = setJobs.findIndex((x) => x.id === j.id);
+  $("#vset").innerHTML = `<a href="#/s/${encodeURIComponent(j.set)}">${esc(t("inSet", j.set, i + 1, setJobs.length))}</a>`;
+}
+async function saveVerdict(verdict) {
+  if (!cur) return;
+  const j = await api(`jobs/${cur.job.id}/review`, { method: "PATCH", body: JSON.stringify({ verdict, note: $("#vnote").value }) }).catch((e) => toast(t("failed") + ": " + e.message));
+  if (!j) return;
+  cur.job = j;
+  const k = setJobs.findIndex((x) => x.id === j.id); if (k >= 0) setJobs[k] = j;
+  renderVerdict(j);
+}
+document.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => saveVerdict(b.classList.contains("on") ? "" : b.dataset.v)));
+$("#vnote").onchange = () => { const v = (cur && cur.job.review || {}).verdict; if (v) saveVerdict(v); };
+$("#vnext").onclick = () => {
+  const i = setJobs.findIndex((x) => x.id === (cur && cur.job.id));
+  const order = [...setJobs.slice(i + 1), ...setJobs.slice(0, Math.max(i, 0))];
+  const next = order.find((x) => !(x.review || {}).verdict && x.status === "done");
+  if (next) location.hash = "#/j/" + next.id; else toast(t("allChecked"));
+};
+
+// ---------------------------------------------------------------- sign-in
+let auth = { enabled: false, user: null, config: null, checked: false }, amode = "login", aprov = null;
+const needAuth = () => { if (auth.enabled && !auth.user) { showAuth(); return true; } return false; };
+function showAuth() {
+  auth.user = null; renderUser();
+  only("#auth"); clearTimeout(poll); cur = null;
+  $("#aname").textContent = brand.name || "Text Anonymizer";
+  if (brand.logo) $("#alogo").src = brand.logo;
+  renderAuth();
+}
+function renderAuth() {
+  const cfg = auth.config || { signup: true, providers: [], min_password: 8 };
+  if (!cfg.signup && amode === "signup") amode = "login";
+  $("#atabs").hidden = !!aprov || !cfg.signup;
+  document.querySelectorAll("[data-amode]").forEach((b) => b.classList.toggle("on", b.dataset.amode === amode));
+  const up = amode === "signup" && !aprov;
+  $("#fname").hidden = !up;
+  $("#phint").hidden = !up; $("#phint").textContent = t("pwHint", cfg.min_password || 8);
+  $("#lemail").textContent = aprov ? t("f_login") : t("f_email");
+  $("[name=email]").type = aprov ? "text" : "email";
+  $("[name=password]").autocomplete = up ? "new-password" : "current-password";
+  $("#asubmit").textContent = aprov ? t("withProvider", aprov.name) : up ? t("createAccount") : t("signIn");
+  $("#pnote").hidden = !aprov; if (aprov) $("#pnote").textContent = t("providerNote", aprov.name);
+  $("#aback").hidden = !aprov;
+  $("#providers").innerHTML = aprov ? "" : (cfg.providers || []).map((pv) =>
+    `<span class="or">${t("orProvider")}</span><button type="button" class="btn wide" data-prov="${esc(pv.id)}">${esc(t("withProvider", pv.name))}</button>`).join("");
+  document.querySelectorAll("[data-prov]").forEach((b) => (b.onclick = () => { aprov = cfg.providers.find((x) => x.id === b.dataset.prov); $("#aerr").hidden = true; renderAuth(); $("[name=email]").focus(); }));
+}
+document.querySelectorAll("[data-amode]").forEach((b) => (b.onclick = () => { amode = b.dataset.amode; $("#aerr").hidden = true; renderAuth(); }));
+$("#aback").onclick = () => { aprov = null; $("#aerr").hidden = true; renderAuth(); };
+$("#aform").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = new FormData($("#aform"));
+  const body = { email: f.get("email"), password: f.get("password") };
+  let path = "auth/login";
+  if (aprov) body.provider = aprov.id;
+  else if (amode === "signup") { path = "auth/signup"; body.name = f.get("name"); }
+  $("#asubmit").disabled = true; $("#aerr").hidden = true;
+  try {
+    const r = await api(path, { method: "POST", body: JSON.stringify(body) });
+    auth.user = r.user; aprov = null; $("#aform").reset(); renderUser();
+    if (/^#\/(j|s)\//.test(location.hash)) route(); else { location.hash = "#/"; route(); }
+  } catch (e) {
+    $("#aerr").textContent = T[lang]["e_" + e.code] || T.en["e_" + e.code] || (t("failed") + ": " + e.message); $("#aerr").hidden = false;
+  } finally { $("#asubmit").disabled = false; }
+};
+function renderUser() {
+  const u = auth.user;
+  $("#userMenu").hidden = !u;
+  if (!u) return;
+  $("#uname").textContent = u.name; $("#uname2").textContent = u.name; $("#uemail").textContent = u.email || "";
+  $("#uinit").textContent = (u.name || "?").trim().slice(0, 1).toUpperCase();
+  const pv = (auth.config && auth.config.providers || []).find((x) => x.id === u.source);
+  $("#usource").textContent = pv ? t("signedInVia", pv.name) : "";
+}
+$("#signout").onclick = async () => {
+  $("#userMenu").open = false;
+  try { await api("auth/logout", { method: "POST", body: "{}" }); } catch (e) {}
+  showAuth();
+};
 
 // ---------------------------------------------------------------- job: progress + review
 async function showJob(id) {
-  $("#home").hidden = true; $("#job").hidden = false;
+  if (needAuth()) return;
+  only("#job");
   clearTimeout(poll);
   let s;
   try { s = await api("jobs/" + id); } catch (e) { toast(t("failed")); location.hash = "#/"; return; }
@@ -226,6 +404,7 @@ async function showJob(id) {
   $("#jerr").hidden = j.status !== "error"; $("#jerr").textContent = t("failed") + ": " + (j.error || "");
   $("#progress").hidden = done || j.status === "error";
   $("#review").hidden = !done;
+  renderVerdict(j);
   if (!done) {
     const at = STEPS.indexOf(j.step);
     $("#steps").innerHTML = STEPS.map((st, i) => `<span class="${i < at ? "done" : i === at ? "on" : ""}">${i < at ? "✓ " : ""}${t("s_" + st)}</span>`).join("");
@@ -391,8 +570,9 @@ async function edit(path, method, body) {
 
 // ---------------------------------------------------------------- routing
 function route() {
-  const m = /^#\/j\/([0-9a-f]{16})$/.exec(location.hash);
-  m ? showJob(m[1]) : showHome();
+  if (!auth.checked) return;
+  const m = /^#\/j\/([0-9a-f]{16})$/.exec(location.hash), st = /^#\/s\/(.+)$/.exec(location.hash);
+  m ? showJob(m[1]) : st ? showSet(decodeURIComponent(st[1])) : showHome();
 }
 window.onhashchange = route;
 (async () => {
@@ -401,5 +581,11 @@ window.onhashchange = route;
   try { lang = localStorage.getItem("textanon-lang") || lang; } catch (e) {}
   if (!T[lang]) lang = "en";
   try { fmt = await api("formats"); } catch (e) {}
+  try {
+    const [cfg, me] = await Promise.all([api("auth/config").catch(() => null), api("auth/me").catch((e) => ({ enabled: true, user: null, err: e.code }))]);
+    auth = { ...auth, config: cfg, enabled: !!(me && me.enabled), user: me && me.user };
+  } catch (e) {}
+  auth.checked = true;
+  renderUser();
   applyThemeBtn(); applyLang();
 })();

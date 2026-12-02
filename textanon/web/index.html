@@ -25,7 +25,36 @@
       <button data-lang="en" role="radio">English</button><button data-lang="ja" role="radio">日本語</button>
     </div>
     <button class="icon-btn" id="theme" aria-label="theme"></button>
+    <details class="menu" id="userMenu" hidden>
+      <summary class="btn btn-ghost user"><span class="avatar" id="uinit" aria-hidden="true"></span><span id="uname"></span></summary>
+      <div class="menu-list right">
+        <div class="who"><b id="uname2"></b><small class="muted" id="uemail"></small><small class="muted" id="usource"></small></div>
+        <button id="signout" data-t="signOut"></button>
+      </div>
+    </details>
   </header>
+
+  <main id="auth" hidden>
+    <div class="authbox">
+      <img class="logo" id="alogo" src="brand/logo.svg" alt="" width="52" height="52" />
+      <h1 id="aname">Text Anonymizer</h1>
+      <p class="muted" data-t="authIntro"></p>
+      <div class="seg tabs" role="tablist" id="atabs">
+        <button type="button" role="tab" data-amode="login" data-t="signIn"></button><button type="button" role="tab" data-amode="signup" data-t="signUp"></button>
+      </div>
+      <form id="aform" novalidate>
+        <div class="provider-note" id="pnote" hidden></div>
+        <label id="fname" hidden><span data-t="f_name"></span><input name="name" autocomplete="name" maxlength="80" /></label>
+        <label><span id="lemail"></span><input name="email" autocomplete="username" maxlength="254" required /></label>
+        <label><span data-t="f_password"></span><input name="password" type="password" autocomplete="current-password" maxlength="256" required /></label>
+        <small class="muted" id="phint" hidden></small>
+        <div class="aerr" id="aerr" role="alert" hidden></div>
+        <button class="btn btn-primary wide" id="asubmit" type="submit"></button>
+        <button class="btn btn-ghost wide" id="aback" type="button" data-t="backToAccount" hidden></button>
+      </form>
+      <div class="providers" id="providers"></div>
+    </div>
+  </main>
 
   <main id="home" hidden>
     <section class="hero">
@@ -56,10 +85,30 @@
       <div class="step"><span class="num">2</span><b data-t="h2"></b><span data-t="h2s"></span></div>
       <div class="step"><span class="num">3</span><b data-t="h3"></b><span data-t="h3s"></span></div>
     </section>
+    <section class="recent sets" id="sets" hidden>
+      <h2 data-t="sets"></h2>
+      <div id="setlist" class="jobs"></div>
+    </section>
     <section class="recent">
       <h2 data-t="recent"></h2>
       <div id="jobs" class="jobs"></div>
     </section>
+  </main>
+
+  <main id="set" hidden>
+    <div class="recent">
+      <div class="setbar">
+        <a href="#/" class="btn btn-ghost" data-t="back"></a>
+        <h2 id="setname"></h2>
+        <span class="grow"></span>
+        <a class="btn" id="setcsv" data-t="results"></a>
+      </div>
+      <div class="setstats" id="setstats"></div>
+      <div class="seg" id="setfilter">
+        <button data-f="" data-t="all"></button><button data-f="unchecked" data-t="v_unchecked"></button><button data-f="missed" data-t="v_missed"></button><button data-f="over" data-t="v_over"></button><button data-f="ok" data-t="v_ok"></button>
+      </div>
+      <div id="setjobs" class="jobs"></div>
+    </div>
   </main>
 
   <main id="job" hidden>
@@ -94,6 +143,18 @@
         </div>
       </details>
       </div>
+    </div>
+    <div class="verdict" id="verdict" hidden>
+      <span class="muted small" data-t="verdictQ"></span>
+      <div class="vbtns">
+        <button class="btn" data-v="ok" data-t="v_ok"></button>
+        <button class="btn" data-v="missed" data-t="v_missed"></button>
+        <button class="btn" data-v="over" data-t="v_over"></button>
+      </div>
+      <input id="vnote" maxlength="500" />
+      <span class="grow"></span>
+      <span class="muted small" id="vset"></span>
+      <button class="btn btn-primary" id="vnext" data-t="nextUnchecked"></button>
     </div>
     <div class="progress" id="progress" hidden>
       <div class="steps" id="steps"></div>

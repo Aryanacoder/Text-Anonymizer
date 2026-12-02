@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -69,18 +70,88 @@ def update(p: Path, **kw) -> dict:
     return j
 
 
-def create(filename: str, data: bytes, user: str = "") -> str:
+def create(filename: str, data: bytes, user: str = "", owner: str = "", review_set: str = "",
+           start: bool = True) -> str:
+    """owner: who may see it (an account, or a shared set such as "@admins"; empty = anyone
+    when sign-in is off). review_set: the name of a checking round this file belongs to."""
     ROOT.mkdir(parents=True, exist_ok=True)
     job_id = secrets.token_hex(8)
     p = ROOT / job_id
     (p / "img").mkdir(parents=True)
     ext = Path(filename).suffix.lower()
     (p / f"src{ext}").write_bytes(data)
-    write(p, "job.json", {"id": job_id, "name": filename, "user": user, "created": time.time(),
-                          "status": "queued", "step": "", "progress": 0, "pages": 0,
-                          "size": len(data)})
-    threading.Thread(target=run, args=(job_id,), daemon=True, name=f"job-{job_id}").start()
+    j = {"id": job_id, "name": filename, "user": user, "owner": owner, "created": time.time(),
+         "status": "queued", "step": "", "progress": 0, "pages": 0, "size": len(data)}
+    if review_set:
+        j.update(set=review_set, keep=True)              # kept until the round is over
+    write(p, "job.json", j)
+    if start:
+        start_workers()
+        _put(job_id)
     return job_id
+
+
+# One job at a time per worker (TEXTANON_JOB_WORKERS, default 2): a whole folder or a review
+# set uploaded at once waits its turn instead of all running together.
+_queue: queue.Queue[str] = queue.Queue()
+
+
+_seen: set[str] = set()
+_seen_lock = threading.Lock()
+
+
+def _put(job_id: str) -> None:
+    with _seen_lock:
+        if job_id not in _seen:
+            _seen.add(job_id)
+            _queue.put(job_id)
+
+
+def _worker() -> None:
+    while True:
+        try:
+            job_id = _queue.get(timeout=20)
+        except queue.Empty:
+            requeue(("queued",))          # added by another process (textanon review-set)
+            continue
+        run(job_id)
+
+
+_workers: list[threading.Thread] = []
+
+
+def start_workers() -> None:
+    """In the server only (a command that just adds jobs must not start running them)."""
+    with _seen_lock:
+        if _workers:
+            return
+        for i in range(int(os.environ.get("TEXTANON_JOB_WORKERS", "2"))):
+            _workers.append(threading.Thread(target=_worker, daemon=True, name=f"jobs-{i}"))
+            _workers[-1].start()
+
+
+def requeue(statuses: tuple = ("queued", "running")) -> int:
+    """Queue the jobs waiting on disk. At start-up also those that were running when the
+    server stopped: they run again from the start."""
+    n = 0
+    for d in sorted(ROOT.iterdir()) if ROOT.exists() else []:
+        j = read(d, "job.json", {}) if d.is_dir() else {}
+        if j and j.get("status") in statuses and j["id"] not in _seen:
+            _put(j["id"])
+            n += 1
+    return n
+
+
+VERDICTS = ("ok", "missed", "over")
+
+
+def set_review(job_id: str, verdict: str, note: str, by: str) -> dict:
+    """A reviewer's verdict on a file of a review set: ok, missed (something still readable)
+    or over (something that should stay was blacked out)."""
+    p = path(job_id)
+    with lock(job_id):
+        review = {"verdict": verdict, "note": note[:500], "by": by, "at": time.time()} if verdict else None
+        return update(p, review=review)
 
 
 def _render(pdf: Path, p: Path, prefix: str, pages: list[int] | None = None) -> None:
@@ -96,6 +167,8 @@ def run(job_id: str) -> None:
     with lock(job_id):
         try:
             j = read(p, "job.json")
+            if not j or j.get("status") not in ("queued", "running"):
+                return                                   # finished meanwhile, or deleted
             src = next(p.glob("src.*"), None) or next(p.glob("src"))
             update(p, status="running", step="reading", progress=2)
             n = doc.to_pdf(src, p / "orig.pdf")
@@ -259,11 +332,12 @@ def _blank(pix: fitz.Pixmap, ink: float = 0.004) -> bool:
     return dark / len(data) < ink
 
 
-def list_jobs(limit: int = 50) -> list[dict]:
+def list_jobs(limit: int = 1000, visible=None) -> list[dict]:
     if not ROOT.exists():
         return []
     out = [read(d, "job.json") for d in ROOT.iterdir() if (d / "job.json").exists()]
-    return sorted((j for j in out if j), key=lambda j: j.get("created", 0), reverse=True)[:limit]
+    out = [j for j in out if j and (visible is None or visible(j))]
+    return sorted(out, key=lambda j: j.get("created", 0), reverse=True)[:limit]
 
 
 def delete(job_id: str) -> None:
@@ -276,5 +350,5 @@ def cleanup() -> None:
     old = time.time() - KEEP_DAYS * 86400
     for d in ROOT.iterdir():
         j = read(d, "job.json", {}) if d.is_dir() else None
-        if j is not None and j.get("created", 0) < old:
+        if j is not None and j.get("created", 0) < old and not j.get("keep"):
             shutil.rmtree(d, ignore_errors=True)

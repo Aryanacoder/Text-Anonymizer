@@ -314,10 +314,25 @@ echo "…" | textanon text --json
   the original file names.
 - Office lock files (`~$…`) and macOS `._` files are skipped.
 - Progress (files per hour, ETA) is written to stderr.
+- If a reader crashes on a damaged file (the worker process dies), only that file is marked as
+  failed; the batch goes on. `-j N` files run in parallel; `deploy/batch.sh` also gives each
+  OCR a fair share of the CPU (`TEXTANON_OCR_THREADS` = cores / N).
 
 `deploy/batch.sh` runs a batch in the background with a line cache
 (`TEXTANON_LLM_CACHE`). Mail threads repeat the same quotes and signatures, and text the
 model has already read is not sent again.
+
+**Check a sample before you trust a batch.** A *review round* puts files into the review app,
+where people look at each one next to its original and give a verdict: **OK**, **missed
+something** or **too much hidden**, with a note:
+
+```bash
+textanon review-set "Round 1" --from-manifest batch.jsonl --sample 250   # 250 of a batch, spread over folders and file types
+textanon review-set "Round 1" some/folder/ --owner @admins               # or given files
+```
+
+The round's page shows how many files are checked and what was found, and downloads the
+verdicts as a CSV. It is visible to the admins (`TEXTANON_ADMINS`).
 
 ---
 
@@ -369,6 +384,13 @@ The guide is in **[docs/BUILD-YOUR-OWN.md](docs/BUILD-YOUR-OWN.md)**.
 | `TEXTANON_OCR_ALL` | `1` | also OCR digital pages (logos, stamps, pasted pictures) |
 | `TEXTANON_VLM_URL` / `TEXTANON_VLM_MODEL` | – | optional small vision model that labels drawn areas |
 | `TEXTANON_API_TOKEN` | – | require `Authorization: Bearer …` on `/api/anonymize*` |
+| `TEXTANON_AUTH` | – | `accounts`: people sign up once and sign in; each sees only their own files |
+| `TEXTANON_SIGNUP` / `TEXTANON_SIGNUP_DOMAINS` | `open` / – | `off` closes sign-up; or only these e-mail domains |
+| `TEXTANON_ADMINS` | – | e-mails of the admins (they see the review rounds) |
+| `TEXTANON_AUTH_PROVIDERS` | – | your module(s) for "sign in with your company account" |
+| `TEXTANON_DATA` | `~/.textanon` | where `accounts.sqlite` is kept |
+| `TEXTANON_JOB_WORKERS` | `2` | files the review app processes at the same time (the rest wait in line) |
+| `TEXTANON_OCR_THREADS` | all cores | CPU threads per OCR |
 | `TEXTANON_JOBS` | `~/.textanon/jobs` | where the review app keeps uploads (deleted after `TEXTANON_KEEP_DAYS`, default 14) |
 | `TEXTANON_MAX_MB` | `200` | largest upload |
 | `TEXTANON_HOST` / `TEXTANON_PORT` | `127.0.0.1` / `8092` | where `textanon serve` listens |
@@ -382,10 +404,22 @@ deploy/install_autostart.sh        # or a systemd user service: starts at boot, 
 deploy/batch.sh "/data/in" "/data/out" mybatch     # a big folder in the background (resumes)
 ```
 
-The app has no user accounts and listens on `127.0.0.1`. Put a reverse proxy with sign-in
-and HTTPS in front of it (Caddy, nginx, Traefik). The proxy can pass the user name in a
-header (`TEXTANON_USER_HEADER`, default `X-Forwarded-User`), and each upload then records
-who sent it.
+**Accounts.** With `TEXTANON_AUTH=accounts` everyone signs up once (name, e-mail,
+password) and then signs in. Each person sees only the files they uploaded. Passwords are
+stored as scrypt hashes, sessions as hashes of a random cookie; a state change must carry the
+app's own header, so another site cannot make one; repeated wrong passwords lock the account
+for 5 minutes. `TEXTANON_SIGNUP_DOMAINS=acme.com` keeps sign-up to your company's addresses.
+
+**Sign in with an account you already have.** A *provider* is a small module that asks your
+existing system who someone is: a portal, an intranet, an identity service. Its users can
+then sign in with that account, or are signed in at once when their browser is signed in
+there already. See the docstring of `textanon/accounts.py`; set
+`TEXTANON_AUTH_PROVIDERS=your.module`.
+
+The app listens on `127.0.0.1`. For a team, put a reverse proxy with HTTPS in front of it
+(Caddy, nginx, Traefik). Without `TEXTANON_AUTH`, the app has no sign-in of its own: the
+proxy then does it and can pass the user name in a header (`TEXTANON_USER_HEADER`, default
+`X-Forwarded-User`), so each upload records who sent it.
 
 ## How the masking works
 

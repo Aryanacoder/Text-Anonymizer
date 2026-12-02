@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "text-anonymizer"
-version = "1.0.0"
+version = "1.1.0"
 description = "Mask names, companies, addresses, phone numbers, e-mails and ages in documents (Japanese + English) before they go to an LLM: masked PDF, or LLM-ready Markdown / JSON. Review app, HTTP API, CLI and MCP server. Profiles and brands to build your own version."
 readme = "README.md"
 requires-python = ">=3.10"
