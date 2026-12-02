@@ -157,13 +157,17 @@ def _load(name: str) -> dict:
 
 def build(spec: str = "") -> Profile:
     names = ["general"] + [n.strip() for n in (spec or "").split(",") if n.strip() and n.strip() != "general"]
-    p = Profile(names=names)
+    p = Profile(names=[])
     for n in names:
+        if n in p.names:
+            continue
         d = _load(n)
-        for base in d.get("base", []) if isinstance(d.get("base"), list) else [d["base"]] if d.get("base") else []:
+        bases = d.get("base") or []
+        for base in [bases] if isinstance(bases, str) else bases:
             if base not in p.names:                       # a pack can build on another ("base": "maritime")
-                p.names.insert(p.names.index(n), base)
+                p.names.append(base)
                 _merge(p, _load(base))
+        p.names.append(n)
         _merge(p, d)
     if os.environ.get("TEXTANON_CONTEXT"):
         p.context = os.environ["TEXTANON_CONTEXT"]

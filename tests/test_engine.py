@@ -250,3 +250,15 @@ def test_company_name_stays_on_one_line():
     got = kinds("3. Follow-up\nRiverside Property Management Co., Ltd wants the same check")
     assert ("company", "Riverside Property Management Co., Ltd") in got
     assert not any("Follow" in s for _, s in got)
+
+
+def test_a_pack_can_build_on_another_once():
+    profiles.BUILTIN["yard-test"] = {"base": "maritime", "owner": "Yardco: Yardco Ltd."}
+    try:
+        p = profiles.use("yard-test")
+        assert p.names == ["general", "maritime", "yard-test"]
+        assert len(p.patterns) == len(profiles.MARITIME["patterns"])        # merged once, not twice
+        assert {"ship", "shipyard"} <= detect.types() and p.owner.startswith("Yardco")
+        assert profiles.use("maritime,yard-test").names == ["general", "maritime", "yard-test"]
+    finally:
+        del profiles.BUILTIN["yard-test"]
