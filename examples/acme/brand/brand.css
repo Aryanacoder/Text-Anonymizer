@@ -1,0 +1,11 @@
+/* Acme Redact: teal instead of indigo. Only the tokens change; the layout stays. */
+:root {
+  --brand: #0f766e; --brand-hover: #115e59; --brand-soft: #e6f4f2;
+  --hero: radial-gradient(1200px 380px at 50% -120px, #d5efeb 0%, transparent 70%);
+  --c-patient_id: #b45309; --c-clinic: #0369a1;
+}
+:root[data-theme="dark"] {
+  --brand: #2dd4bf; --brand-hover: #5eead4; --brand-soft: #0d2b28; --on-brand: #04201d;
+  --hero: radial-gradient(1200px 380px at 50% -120px, #0d2b28 0%, transparent 70%);
+}
+.patient_id { --c: var(--c-patient_id); } .clinic { --c: var(--c-clinic); }

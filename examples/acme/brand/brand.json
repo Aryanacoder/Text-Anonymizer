@@ -1,0 +1,22 @@
+{
+  "name": "Acme Redact",
+  "logo": "brand/acme-logo.svg",
+  "favicon": "brand/acme-logo.svg",
+  "default_lang": "en",
+  "languages": ["en", "ja"],
+  "how": true,
+  "i18n": {
+    "en": {
+      "tagline": "Acme Health · patient data stays in the clinic",
+      "title": "Mask patient details before a letter goes to the AI assistant",
+      "t_patient_id": "Patient / insurance no.",
+      "t_clinic": "Clinics"
+    },
+    "ja": {
+      "tagline": "アクメヘルス · 患者情報の匿名化",
+      "title": "AIアシスタントに渡す前に、患者情報をマスキング",
+      "t_patient_id": "患者番号・保険者番号",
+      "t_clinic": "医療機関"
+    }
+  }
+}

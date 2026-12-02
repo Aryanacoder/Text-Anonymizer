@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text-anonymizer"
+version = "1.0.0"
+description = "Mask names, companies, addresses, phone numbers, e-mails and ages in documents (Japanese + English) before they go to an LLM: masked PDF, or LLM-ready Markdown / JSON. Review app, HTTP API, CLI and MCP server. Profiles and brands to build your own version."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Aryanacoder" }]
+keywords = ["anonymization", "redaction", "pii", "llm", "rag", "privacy", "japanese", "mcp"]
+
+[project.urls]
+Homepage = "https://github.com/Aryanacoder/text-anonymizer"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+  "pymupdf>=1.24",
+  "rapidocr>=3.0",
+  "onnxruntime>=1.17",
+  "opencv-python-headless>=4.8",
+  "extract-msg>=0.48",
+  "openai>=1.30",
+  "httpx>=0.27",
+  "pillow>=10",
+  "regex>=2024.1.1",
+]
+
+[project.optional-dependencies]
+claude = ["anthropic>=0.70"]
+mcp = ["mcp>=1.2"]
+dev = ["pytest>=8"]
+all = ["anthropic>=0.70", "mcp>=1.2", "pytest>=8"]
+
+[project.scripts]
+textanon = "textanon.cli:main"
+
+[tool.setuptools]
+packages = ["textanon"]
+
+[tool.setuptools.package-data]
+textanon = ["web/*", "web/brand/*"]

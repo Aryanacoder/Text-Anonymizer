@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Text Anonymizer · viewer</title>
+  <link rel="icon" id="favicon" href="brand/logo.svg" />
+  <script>
+    (function () { var th = "light";
+    try { th = localStorage.getItem("textanon-theme") || "light"; } catch (e) {}
+    document.documentElement.dataset.theme = th === "dark" ? "dark" : "light"; })();
+  </script>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="brand/brand.css" />
+</head>
+<!-- A separate window for one side (original / masked), both, or the AI-ready text.
+     viewer.html#<job>/o | m | both | text [/<page>]   -- put it on a second screen.
+     It refreshes by itself when masks are changed in the main window. -->
+<body class="viewer">
+  <header class="top">
+    <img class="logo" id="logo" src="brand/logo.svg" alt="" width="28" height="28" />
+    <div class="names"><b id="vtitle"></b><div class="muted small" id="vname"></div></div>
+    <span class="grow"></span>
+    <label class="muted small" id="pageLbl"><span id="pageWord"></span>
+      <select id="jump"></select></label>
+    <div class="seg" id="zoom">
+      <button data-z="0.6">60%</button><button data-z="1" class="on">100%</button><button data-z="1.6">160%</button><button data-z="fit">↔</button>
+    </div>
+  </header>
+  <main id="vmain"></main>
+  <script>
+  "use strict";
+  const ja = (localStorage.getItem("textanon-lang") || "en") === "ja";
+  fetch("api/brand").then((r) => r.json()).then((b) => {          // same logo as the main window
+    if (b.logo) document.getElementById("logo").src = b.logo;
+    if (b.favicon) document.getElementById("favicon").href = b.favicon;
+    if (b.name) document.title = b.name + " · viewer";
+  }).catch(() => {});
+  const L = ja ? { o: "元の文書", m: "マスク後", both: "左右比較", text: "AI用テキスト", page: "ページ", err: "表示できません" }
+               : { o: "Original", m: "Masked", both: "Side by side", text: "AI-ready text", page: "Page", err: "Cannot show this job" };
+  const [id, kind = "m", start] = location.hash.slice(1).split("/");
+  const main = document.getElementById("vmain");
+  let ver = Date.now(), pages = 0;
+  document.getElementById("vtitle").textContent = L[kind] || L.m;
+  document.getElementById("pageWord").textContent = L.page + " ";
+
+  function img(k, n) { return `<img alt="${L[k]} ${n}" loading="lazy" src="api/jobs/${id}/img/${k}/${n}.png${k === "m" ? "?v=" + ver : ""}" />`; }
+  function render() {
+    if (kind === "text") {
+      fetch(`api/jobs/${id}/text`).then((r) => r.text()).then((t) => { main.innerHTML = '<pre class="vtext"></pre>'; main.firstChild.textContent = t; });
+      document.getElementById("pageLbl").hidden = true; document.getElementById("zoom").hidden = true;
+      return;
+    }
+    main.innerHTML = Array.from({ length: pages }, (_, i) => {
+      const n = i + 1;
+      const cell = (k) => `<div class="pg">${img(k, n)}<span class="pno">${n}</span></div>`;
+      return `<section class="vpage ${kind === "both" ? "two" : ""}" id="p${n}">${kind === "both" ? cell("o") + cell("m") : cell(kind)}</section>`;
+    }).join("");
+  }
+  async function load() {
+    const r = await fetch(`api/jobs/${id}`);
+    if (!r.ok) { main.textContent = L.err; return; }
+    const s = await r.json();
+    pages = s.job.pages || 0;
+    document.getElementById("vname").textContent = kind === "o" ? s.job.name : (s.job.masked_name || s.job.name);
+    document.title = `${L[kind] || ""} · ${kind === "o" ? s.job.name : s.job.masked_name}`;
+    document.getElementById("jump").innerHTML = Array.from({ length: pages }, (_, i) => `<option value="${i + 1}">${i + 1} / ${pages}</option>`).join("");
+    render();
+    if (start) setTimeout(() => { const el = document.getElementById("p" + start); if (el) el.scrollIntoView(); document.getElementById("jump").value = start; }, 60);
+  }
+  document.getElementById("jump").onchange = (e) => document.getElementById("p" + e.target.value).scrollIntoView({ behavior: "smooth" });
+  document.querySelectorAll("[data-z]").forEach((b) => (b.onclick = () => {
+    document.querySelectorAll("[data-z]").forEach((x) => x.classList.toggle("on", x === b));
+    const z = b.dataset.z;
+    main.style.setProperty("--w", z === "fit" ? "100%" : Math.round(860 * +z) + "px");
+  }));
+  if ("BroadcastChannel" in window) new BroadcastChannel("textanon").onmessage = (e) => {
+    if (e.data && e.data.job === id) {
+      ver = e.data.ver || Date.now();
+      if (kind === "text") render();
+      else document.querySelectorAll('img[src*="/img/m/"]').forEach((im) => (im.src = im.src.replace(/\?v=\d+/, "") + "?v=" + ver));
+    }
+  };
+  load();
+  </script>
+</body>
+</html>

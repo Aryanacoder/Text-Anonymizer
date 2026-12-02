@@ -1,0 +1,9 @@
+{
+  "name": "Text Anonymizer",
+  "logo": "brand/logo.svg",
+  "favicon": "brand/logo.svg",
+  "default_lang": "en",
+  "languages": ["en", "ja"],
+  "how": true,
+  "i18n": {}
+}

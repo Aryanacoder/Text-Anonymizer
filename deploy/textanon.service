@@ -1,0 +1,18 @@
+# Text Anonymizer -- systemd USER service.
+# Starts at boot (needs "loginctl enable-linger"), restarts if it stops or crashes.
+# Installed by deploy/install_autostart.sh, which fills in @APP@.
+[Unit]
+Description=Text Anonymizer
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=@APP@/deploy/serve.sh
+StandardOutput=append:@APP@/logs/app.log
+StandardError=append:@APP@/logs/app.log
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

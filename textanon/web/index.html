@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Text Anonymizer</title>
+  <link rel="icon" id="favicon" href="brand/logo.svg" />
+  <script>
+    // Day is the default; the choice is shared with the viewer windows (this app's own key)
+    (function () { var th = "light";
+    try { th = localStorage.getItem("textanon-theme") || "light"; } catch (e) {}
+    document.documentElement.dataset.theme = th === "dark" ? "dark" : "light"; })();
+  </script>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="brand/brand.css" />
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/" aria-label="home">
+      <img class="logo" id="logo" src="brand/logo.svg" alt="" width="34" height="34" />
+      <span><b id="bname">Text Anonymizer</b><small data-t="tagline"></small></span>
+    </a>
+    <span class="grow"></span>
+    <div class="seg" role="radiogroup" aria-label="language">
+      <button data-lang="en" role="radio">English</button><button data-lang="ja" role="radio">日本語</button>
+    </div>
+    <button class="icon-btn" id="theme" aria-label="theme"></button>
+  </header>
+
+  <main id="home" hidden>
+    <section class="hero">
+      <h1 data-t="title"></h1>
+      <p class="muted" data-t="intro"></p>
+      <label class="drop" id="drop">
+        <input type="file" id="files" multiple hidden />
+        <span class="drop-icon" aria-hidden="true">⇪</span>
+        <b data-t="dropTitle"></b>
+        <span class="muted" data-t="dropSub"></span>
+        <span class="row">
+          <span class="btn btn-primary" data-t="chooseFiles"></span>
+          <span class="btn" id="pickFolder" data-t="chooseFolder"></span>
+        </span>
+        <small class="muted" id="formats"></small>
+      </label>
+      <input type="file" id="folder" webkitdirectory multiple hidden />
+      <div class="hides" id="hides"></div>
+      <div class="outs">
+        <span class="out"><b>PDF</b><span data-t="o_pdf"></span></span>
+        <span class="out"><b>Markdown</b><span data-t="o_md"></span></span>
+        <span class="out"><b>JSON</b><span data-t="o_json"></span></span>
+        <a class="out" href="api/docs" target="_blank" rel="noopener"><b>API</b><span data-t="o_api"></span></a>
+      </div>
+    </section>
+    <section class="how" id="how">
+      <div class="step"><span class="num">1</span><b data-t="h1"></b><span data-t="h1s"></span></div>
+      <div class="step"><span class="num">2</span><b data-t="h2"></b><span data-t="h2s"></span></div>
+      <div class="step"><span class="num">3</span><b data-t="h3"></b><span data-t="h3s"></span></div>
+    </section>
+    <section class="recent">
+      <h2 data-t="recent"></h2>
+      <div id="jobs" class="jobs"></div>
+    </section>
+  </main>
+
+  <main id="job" hidden>
+    <div class="jobbar">
+      <a href="#/" class="btn btn-ghost" data-t="back"></a>
+      <div class="names">
+        <div class="fname" id="jname"></div>
+        <div class="muted small"><span data-t="maskedName"></span> <span id="jmasked"></span></div>
+      </div>
+      <span class="grow"></span>
+      <div class="counts" id="counts"></div>
+      <div class="tools">
+      <div class="seg tabs" role="tablist" id="tabs">
+        <button role="tab" data-view="pages" data-t="v_pages"></button><button role="tab" data-view="text" data-t="v_text"></button>
+      </div>
+      <details class="menu" id="openMenu">
+        <summary class="btn"><span aria-hidden="true">⧉</span> <span data-t="open"></span></summary>
+        <div class="menu-list">
+          <button data-open="o" data-t="openOrig"></button>
+          <button data-open="m" data-t="openMasked"></button>
+          <button data-open="both" data-t="openBoth"></button>
+          <button data-open="pdf" data-t="openPdf"></button>
+          <button data-open="text" data-t="openText"></button>
+        </div>
+      </details>
+      <details class="menu" id="dlMenu">
+        <summary class="btn btn-primary"><span aria-hidden="true">↓</span> <span data-t="download"></span></summary>
+        <div class="menu-list right">
+          <a data-fmt="pdf"><b data-t="d_pdf"></b><small data-t="d_pdf_s"></small></a>
+          <a data-fmt="md"><b data-t="d_md"></b><small data-t="d_md_s"></small></a>
+          <a data-fmt="json"><b data-t="d_json"></b><small data-t="d_json_s"></small></a>
+        </div>
+      </details>
+      </div>
+    </div>
+    <div class="progress" id="progress" hidden>
+      <div class="steps" id="steps"></div>
+      <div class="bar"><span id="bar"></span></div>
+      <div class="muted small" id="pstatus"></div>
+    </div>
+    <div class="banner warn" id="leaks" hidden></div>
+    <div class="banner err" id="jerr" hidden></div>
+    <div class="review" id="review" hidden>
+      <div class="pages" id="pagesView">
+        <div class="cols"><span data-t="original"></span><span data-t="masked"></span></div>
+        <p class="muted small hint" data-t="drawHint"></p>
+        <div id="pages"></div>
+      </div>
+      <div class="textview" id="textView" hidden>
+        <div class="textbar">
+          <span class="muted small" data-t="textHint"></span>
+          <span class="grow"></span>
+          <button class="btn" id="copyText" data-t="copy"></button>
+        </div>
+        <pre id="mdtext"></pre>
+      </div>
+      <aside class="side">
+        <h3 data-t="hidden"></h3>
+        <p class="muted small" data-t="sideHint"></p>
+        <div id="ents"></div>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="foot" id="foot"></footer>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
